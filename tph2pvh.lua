@@ -1,7 +1,8 @@
 --!nocheck
 -- Tristan Hub (RollBrawl)
--- Game: RollBrawl, PlaceId 127888232241302, Universe 10774764208. Built from dump ShiroNekoDump_127888232241302_20261205_185958.
--- Version: 1.4.8 (Auction: auto-bid up to 3 item names each with a max price, BUY NOW, a gems-held budget, and CLAIM ALL on the auction mail - ported from v1.5.1; nothing else changed.)
+-- Game: RollBrawl, PlaceId 127888232241302, Universe 10774764208. Built from dump ShiroNekoDump_127888232241302_20261218_094109.
+-- Version: 1.4.9 (Fix after the 2026-12-18 game update: player data moved from the Data remote into the Client.PlayerData module. The hub now reads it there, so every feature works again. Includes the private auction system.)
+--   1.4.8: (Auction: auto-bid up to 3 item names each with a max price, BUY NOW, a gems-held budget, and CLAIM ALL on the auction mail - ported from v1.5.1.)
 --   1.4.7: (Anti-AFK uses clicks instead of a jump: VirtualUser left+right clicks plus a VirtualInputManager mouse-move, a lower-level input path.)
 --   1.4.5: (Anti-AFK now also nudges every 60 s, not only on the Idled event, so the ~15-20 min idle disconnect is actually prevented.)
 --   1.4.4: (Worker supervisor: the main loop is crash-wrapped with a heartbeat, and if it ever stops while the game is still up it is restarted - recovers "only the script stopped". Cannot help if the executor unloads the whole script.)
@@ -303,7 +304,7 @@ local function req(path)
 end
 -- v1.2.0: the modules are loaded by the backend after the window is up, each with a time limit (a stuck require no longer
 -- holds the window); shared (rules) first, client (live state) after
-local MOD_LIST={{"Mail","Shared.Mail"},{"Auction","Shared.Auction"},{"Defs","Shared.Defs"},{"Story","Shared.Story"},{"WB","Shared.WorldBoss"},{"Rush","Shared.BossRush"},{"Raid","Shared.Raid"},
+local MOD_LIST={{"PlayerData","Client.PlayerData"},{"Mail","Shared.Mail"},{"Auction","Shared.Auction"},{"Defs","Shared.Defs"},{"Story","Shared.Story"},{"WB","Shared.WorldBoss"},{"Rush","Shared.BossRush"},{"Raid","Shared.Raid"},
     {"ER","Shared.ElemRush"},{"Elements","Shared.Elements"},{"Meta","Shared.Meta"},
 }
 -- v1.3.1: the game's Client.* modules are no longer required (the executor may run them a second time, with their loops).
@@ -334,6 +335,10 @@ function F.now()
     return os.time()
 end
 function F.data()
+    if G.PlayerData and type(G.PlayerData.Get)=="function" then
+        local ok,r=pcall(G.PlayerData.Get)
+        if ok and type(r)=="table" and r.gems~=nil then return r end
+    end
     if G.UI and type(G.UI.Data)=="function" then
         local ok,r=pcall(G.UI.Data)
         if ok and type(r)=="table" and r.gems~=nil then return r end
@@ -3402,6 +3407,19 @@ task.spawn(function()
         task.wait(.2)
     end
     HUB.loadModules(8)
+    -- v1.4.9: player data now lives in Client.PlayerData (the old Data remote is gone); seed and mirror it into R.Data
+    pcall(function()
+        if G.PlayerData and type(G.PlayerData.Get)=="function" then
+            local ok,d=pcall(G.PlayerData.Get); if ok and type(d)=="table" then R.Data=d end
+            if type(G.PlayerData.Changed)=="function" then
+                local unsub=G.PlayerData.Changed(function()
+                    local ok2,d2=pcall(G.PlayerData.Get)
+                    if ok2 and type(d2)=="table" then R.Data=d2; R.Team.kept=nil end
+                end)
+                if type(unsub)=="function" then R.Conns[#R.Conns+1]={Disconnect=unsub} end
+            end
+        end
+    end)
     R.Stage=L("waiting for your player data","รอข้อมูลผู้เล่น")
     t0=clock()
     while R.Run and not F.data() and clock()-t0<15 do task.wait(.2) end
